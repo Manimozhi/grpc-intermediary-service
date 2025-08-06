@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+// Defines the package for our service.
+package calculator;
+
+// The service definition.
+service Calculator {
+  // A simple RPC that takes a BinaryOperation and returns a CalculationResult.
+  rpc Calculate (BinaryOperation) returns (CalculationResult);
+}
+
+// The request message containing two operands and an operation.
+message BinaryOperation {
+  float first_operand = 1;
+  float second_operand = 2;
+  Operation operation = 3;
+}
+
+// The response message containing the result.
+message CalculationResult {
+  float result = 1;
+}
+
+// An enumeration for the type of operation.
+enum Operation {
+  ADD = 0;
+  SUBTRACT = 1;
+}
