@@ -118,3 +118,5 @@ OK Deploying new service... Done.
 Done.
 Service [grpc-intermediary-service] revision [grpc-intermediary-service-00001-6bd] has been deployed and is serving 100 percent of traffic.
 Service URL: https://grpc-intermediary-service-284810888760.us-central1.run.app
+-------------------------------
+The Canvas now uses the GRPC_SERVICE_URL environment variable, with a fallback to the previously hardcoded value. When deploying to Cloud Run, you can set this variable using the --set-env-vars flag, similar to how you set SALESFORCE_ORIGIN. This makes your intermediary service more configurable and adaptable to different gRPC service endpoints.

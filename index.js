@@ -7,11 +7,13 @@ const protoLoader = require('@grpc/proto-loader');
 const app = express();
 const httpServer = createServer(app);
 
-// Initialize Socket.IO server
-// Allow all origins for simplicity in development, but restrict in production
+// --- Socket.IO Server Initialization with Specific CORS Origin ---
 const io = new Server(httpServer, {
   cors: {
-    origin: "*", // Replace with your Salesforce domain(s) in production
+    // IMPORTANT: Replace 'https://chuvadi-dev-ed.lightning.force.com' with your actual Salesforce org domain.
+    // If you have multiple Salesforce domains (e.g., sandboxes, custom domains), list them as an array:
+    // origin: ["https://chuvadi-dev-ed.lightning.force.com", "https://your-another-org.lightning.force.com"],
+    origin: process.env.SALESFORCE_ORIGIN || "https://chuvadi-dev-ed.lightning.force.com",
     methods: ["GET", "POST"]
   }
 });
@@ -21,7 +23,7 @@ app.use(express.json());
 
 // --- gRPC Client Setup ---
 const PROTO_FILE = 'calculator.proto'; // Your .proto file
-const GRPC_SERVICE_URL = 'calculate-grpc-service-284810888760.us-central1.run.app:443'; // Your gRPC Cloud Run service URL
+const GRPC_SERVICE_URL = process.env.GRPC_SERVICE_URL || 'calculate-grpc-service-284810888760.us-central1.run.app:443'; // Your gRPC Cloud Run service URL
 
 // Load the protobuf definition
 const packageDefinition = protoLoader.loadSync(
@@ -36,7 +38,6 @@ const packageDefinition = protoLoader.loadSync(
 const calculatorProto = grpc.loadPackageDefinition(packageDefinition).calculator;
 
 // Create gRPC client instance
-// Use grpc.credentials.createSsl() for secure connections to Cloud Run
 const grpcClient = new calculatorProto.Calculator(
   GRPC_SERVICE_URL,
   grpc.credentials.createSsl()
@@ -46,7 +47,6 @@ const grpcClient = new calculatorProto.Calculator(
 app.post('/calculate', (req, res) => {
   const { first_operand, second_operand, operation } = req.body;
 
-  // Validate input
   if (typeof first_operand !== 'number' || typeof second_operand !== 'number' || !operation) {
     return res.status(400).json({ error: 'Invalid input. Please provide first_operand, second_operand, and operation.' });
   }
@@ -69,7 +69,6 @@ app.post('/calculate', (req, res) => {
     operation: grpcOperation
   };
 
-  // Make gRPC call
   grpcClient.Calculate(request, (err, response) => {
     if (err) {
       console.error('gRPC call error:', err);
@@ -78,7 +77,7 @@ app.post('/calculate', (req, res) => {
     console.log('gRPC calculation successful:', response.result);
     res.json({ result: response.result });
 
-    // Optional: Emit real-time update to connected Socket.IO clients (LWCs)
+    // Emit real-time update to connected Socket.IO clients (LWCs)
     io.emit('calculationResult', { 
         firstOperand: first_operand,
         secondOperand: second_operand,
@@ -93,15 +92,56 @@ app.post('/calculate', (req, res) => {
 io.on('connection', (socket) => {
   console.log('A client connected via Socket.IO:', socket.id);
 
-  // Example: Listen for messages from LWC
-  socket.on('clientMessage', (msg) => {
-    console.log('Message from LWC client:', msg);
-    // You could process this message, perhaps trigger another gRPC call, etc.
-    socket.emit('serverResponse', 'Received your message: ' + msg);
+  // Listen for calculation requests from LWC
+  socket.on('performCalculation', (data) => {
+    console.log('Received calculation request from LWC:', data);
+    const { first_operand, second_operand, operation, recordId } = data;
+
+    let grpcOperation;
+    switch (operation.toUpperCase()) {
+      case 'ADD':
+        grpcOperation = calculatorProto.Operation.ADD;
+        break;
+      case 'SUBTRACT':
+        grpcOperation = calculatorProto.Operation.SUBTRACT;
+        break;
+      default:
+        console.error('Unsupported operation from LWC:', operation);
+        socket.emit('calculationError', { message: 'Unsupported operation.' });
+        return;
+    }
+
+    const request = {
+      first_operand: first_operand,
+      second_operand: second_operand,
+      operation: grpcOperation
+    };
+
+    grpcClient.Calculate(request, (err, response) => {
+      if (err) {
+        console.error('gRPC call error from LWC triggered request:', err);
+        socket.emit('calculationError', { message: 'Failed to perform gRPC calculation.', details: err.details });
+        return;
+      }
+      console.log('gRPC calculation successful (from LWC trigger):', response.result);
+      // Emit the result back to the specific client that requested it, and also broadcast
+      io.emit('calculationResult', { // Using io.emit to broadcast to all connected clients
+          firstOperand: first_operand,
+          secondOperand: second_operand,
+          operation: operation,
+          result: response.result,
+          timestamp: new Date().toISOString(),
+          requestedByRecordId: recordId // Include the recordId for context if needed
+      });
+    });
   });
 
   socket.on('disconnect', () => {
     console.log('A client disconnected via Socket.IO:', socket.id);
+  });
+
+  socket.on('connect_error', (error) => {
+    console.error('Socket.IO server-side connection error:', error);
   });
 });
 
